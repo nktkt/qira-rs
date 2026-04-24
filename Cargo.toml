@@ -1,0 +1,35 @@
+[workspace]
+members = [
+    "crates/qira-core",
+    "crates/qira-tracer",
+    "crates/qira-binary",
+    "crates/qira-server",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["qira-rs contributors"]
+license = "MIT"
+
+[workspace.dependencies]
+qira-core = { path = "crates/qira-core" }
+qira-tracer = { path = "crates/qira-tracer" }
+qira-binary = { path = "crates/qira-binary" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+unicorn-engine = "2.1"
+capstone = "0.12"
+goblin = "0.8"
+
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }

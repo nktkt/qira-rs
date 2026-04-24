@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>qira-rs</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --bg-alt: #151a21;
+    --bg-hot: #1f2630;
+    --fg: #d7dde3;
+    --fg-dim: #7d8896;
+    --accent: #ffb454;
+    --accent-alt: #6cb6ff;
+    --border: #262d36;
+    --hit: #3a2d14;
+    --hit-fg: #ffd79a;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--fg);
+    font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  #app {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; gap: 24px;
+    padding: 8px 12px;
+    background: var(--bg-alt);
+    border-bottom: 1px solid var(--border);
+  }
+  header .title { color: var(--accent); font-weight: bold; }
+  header .meta { color: var(--fg-dim); }
+  header .meta b { color: var(--fg); }
+  main {
+    display: grid;
+    grid-template-columns: 2fr 1.2fr 1fr;
+    min-height: 0;
+  }
+  .pane {
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    min-height: 0;
+  }
+  .pane:last-child { border-right: none; }
+  .pane h2 {
+    margin: 0; padding: 6px 10px;
+    font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--fg-dim);
+    background: var(--bg-alt);
+    border-bottom: 1px solid var(--border);
+  }
+  .pane-body {
+    overflow: auto;
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* Disassembly */
+  #disasm {
+    font-size: 12px;
+  }
+  #disasm .row {
+    display: grid;
+    grid-template-columns: 100px 140px 1fr;
+    gap: 8px;
+    padding: 1px 10px;
+    white-space: nowrap;
+  }
+  #disasm .row.current {
+    background: var(--hit);
+    color: var(--hit-fg);
+  }
+  #disasm .addr { color: var(--accent-alt); }
+  #disasm .bytes { color: var(--fg-dim); }
+  #disasm .mnem { color: var(--accent); }
+
+  /* Registers */
+  #regs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px 10px;
+    padding: 8px 10px;
+  }
+  #regs .reg {
+    display: flex; justify-content: space-between; gap: 6px;
+    padding: 2px 4px;
+    border-radius: 2px;
+  }
+  #regs .reg .name { color: var(--fg-dim); }
+  #regs .reg .val { color: var(--fg); }
+  #regs .reg.empty .val { color: var(--fg-dim); }
+
+  /* Memory */
+  #mem .row {
+    display: grid;
+    grid-template-columns: 52px 160px 40px 1fr;
+    gap: 8px;
+    padding: 2px 10px;
+  }
+  #mem .row.read .kind { color: var(--accent-alt); }
+  #mem .row.write .kind { color: var(--accent); }
+  #mem .empty { padding: 8px 10px; color: var(--fg-dim); }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 8px 12px;
+    background: var(--bg-alt);
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 12px;
+    align-items: center;
+  }
+  footer input[type=range] {
+    width: 100%;
+  }
+  footer .clnum { color: var(--accent); min-width: 14ch; }
+  footer .pc { color: var(--fg-dim); }
+  footer button {
+    background: var(--bg-hot); color: var(--fg);
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    font: inherit;
+    cursor: pointer;
+  }
+  footer button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="title">qira-rs</span>
+    <span class="meta">arch: <b id="m-arch">?</b></span>
+    <span class="meta">entry: <b id="m-entry">?</b></span>
+    <span class="meta">instructions: <b id="m-ninsn">?</b></span>
+    <span class="meta">events: <b id="m-nevents">?</b></span>
+    <span class="meta" style="margin-left:auto">arrows: step  &middot;  shift+arrow: 100  &middot;  home/end</span>
+  </header>
+  <main>
+    <section class="pane">
+      <h2>disassembly</h2>
+      <div class="pane-body" id="disasm"></div>
+    </section>
+    <section class="pane">
+      <h2>registers</h2>
+      <div class="pane-body"><div id="regs"></div></div>
+    </section>
+    <section class="pane">
+      <h2>memory ops</h2>
+      <div class="pane-body" id="mem"></div>
+    </section>
+  </main>
+  <footer>
+    <button id="btn-prev">&larr;</button>
+    <input id="slider" type="range" min="0" max="0" value="0" step="1">
+    <button id="btn-next">&rarr;</button>
+    <div>
+      <span class="clnum" id="f-clnum">cl 0</span>
+      <span class="pc" id="f-pc">pc: ?</span>
+    </div>
+  </footer>
+</div>
+<script>
+(() => {
+  const state = {
+    binary: null,
+    meta: null,
+    event: null,
+    clnum: 0,
+    total: 0,
+    addrToRow: new Map(),
+    inflight: 0,
+  };
+
+  const REG_ORDER = [
+    "rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp",
+    "r8","r9","r10","r11","r12","r13","r14","r15",
+    "rip","rflags",
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const hex = (n, pad = 0) => {
+    if (n === null || n === undefined) return "?";
+    const s = (typeof n === "bigint" ? n : BigInt(n)).toString(16);
+    return "0x" + s.padStart(pad, "0");
+  };
+
+  async function fetchJSON(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(url + ": " + r.status);
+    return r.json();
+  }
+
+  function renderDisasm() {
+    const el = $("disasm");
+    el.innerHTML = "";
+    state.addrToRow.clear();
+    const frag = document.createDocumentFragment();
+    for (const ins of state.binary.instructions) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const bytes = ins.bytes.map(b => b.toString(16).padStart(2, "0")).join(" ");
+      row.innerHTML =
+        '<span class="addr">' + hex(ins.address, 8) + '</span>' +
+        '<span class="bytes">' + bytes + '</span>' +
+        '<span><span class="mnem">' + escapeHTML(ins.mnemonic) + '</span> ' +
+        escapeHTML(ins.operands) + '</span>';
+      frag.appendChild(row);
+      state.addrToRow.set(ins.address, row);
+    }
+    el.appendChild(frag);
+  }
+
+  function escapeHTML(s) {
+    return (s || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function renderRegs(ev) {
+    const el = $("regs");
+    el.innerHTML = "";
+    const regs = (ev && ev.registers) || {};
+    for (const name of REG_ORDER) {
+      const has = Object.prototype.hasOwnProperty.call(regs, name);
+      const val = has ? regs[name] : null;
+      const row = document.createElement("div");
+      row.className = "reg" + (has ? "" : " empty");
+      row.innerHTML =
+        '<span class="name">' + name + '</span>' +
+        '<span class="val">' + (has ? hex(val, 16) : "-") + '</span>';
+      el.appendChild(row);
+    }
+  }
+
+  function renderMem(ev) {
+    const el = $("mem");
+    el.innerHTML = "";
+    const ops = (ev && ev.memory) || [];
+    if (ops.length === 0) {
+      const d = document.createElement("div");
+      d.className = "empty";
+      d.textContent = "(no memory ops)";
+      el.appendChild(d);
+      return;
+    }
+    for (const op of ops) {
+      const row = document.createElement("div");
+      row.className = "row " + op.kind;
+      row.innerHTML =
+        '<span class="kind">' + op.kind + '</span>' +
+        '<span class="addr">' + hex(op.address, 16) + '</span>' +
+        '<span class="size">' + op.size + 'B</span>' +
+        '<span class="val">' + hex(op.value) + '</span>';
+      el.appendChild(row);
+    }
+  }
+
+  function highlightPC(pc) {
+    const prev = document.querySelector("#disasm .row.current");
+    if (prev) prev.classList.remove("current");
+    const row = state.addrToRow.get(pc);
+    if (row) {
+      row.classList.add("current");
+      // Only scroll if out of view
+      const rect = row.getBoundingClientRect();
+      const pane = row.parentElement.parentElement;
+      const pRect = pane.getBoundingClientRect();
+      if (rect.top < pRect.top || rect.bottom > pRect.bottom) {
+        row.scrollIntoView({ block: "center" });
+      }
+    }
+  }
+
+  async function loadEvent(clnum) {
+    if (state.total === 0) return;
+    if (clnum < 0) clnum = 0;
+    if (clnum >= state.total) clnum = state.total - 1;
+    state.clnum = clnum;
+    $("slider").value = String(clnum);
+    $("f-clnum").textContent = "cl " + clnum;
+
+    const myTicket = ++state.inflight;
+    try {
+      const ev = await fetchJSON("/api/trace/event/" + clnum);
+      if (myTicket !== state.inflight) return; // superseded
+      state.event = ev;
+      $("f-pc").textContent = "pc: " + hex(ev.pc, 8);
+      renderRegs(ev);
+      renderMem(ev);
+      highlightPC(ev.pc);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  function stepBy(delta) {
+    loadEvent(state.clnum + delta);
+  }
+
+  async function main() {
+    try {
+      const [bin, meta] = await Promise.all([
+        fetchJSON("/api/binary"),
+        fetchJSON("/api/trace"),
+      ]);
+      state.binary = bin;
+      state.meta = meta;
+      state.total = meta.total_events || 0;
+
+      $("m-arch").textContent = bin.arch;
+      $("m-entry").textContent = hex(bin.entry, 8);
+      $("m-ninsn").textContent = bin.instructions.length;
+      $("m-nevents").textContent = state.total;
+
+      const slider = $("slider");
+      slider.min = "0";
+      slider.max = String(Math.max(0, state.total - 1));
+      slider.value = "0";
+      slider.addEventListener("input", (e) => {
+        loadEvent(parseInt(e.target.value, 10) || 0);
+      });
+
+      $("btn-prev").addEventListener("click", () => stepBy(-1));
+      $("btn-next").addEventListener("click", () => stepBy(+1));
+
+      window.addEventListener("keydown", (e) => {
+        if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+        const big = e.shiftKey ? 100 : 1;
+        if (e.key === "ArrowLeft")       { stepBy(-big); e.preventDefault(); }
+        else if (e.key === "ArrowRight") { stepBy(+big); e.preventDefault(); }
+        else if (e.key === "Home")       { loadEvent(0); e.preventDefault(); }
+        else if (e.key === "End")        { loadEvent(state.total - 1); e.preventDefault(); }
+      });
+
+      renderDisasm();
+      if (state.total > 0) {
+        await loadEvent(0);
+      } else {
+        renderRegs(null);
+        renderMem(null);
+      }
+    } catch (e) {
+      document.body.innerHTML =
+        '<pre style="color:#f66;padding:20px">failed to load: ' +
+        escapeHTML(e.message) + '</pre>';
+    }
+  }
+
+  main();
+})();
+</script>
+</body>
+</html>

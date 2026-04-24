@@ -1,0 +1,13 @@
+[package]
+name = "qira-tracer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qira-core = { workspace = true }
+qira-binary = { workspace = true }
+unicorn-engine = { workspace = true }
+capstone = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

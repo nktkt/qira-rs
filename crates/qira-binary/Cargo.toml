@@ -1,0 +1,11 @@
+[package]
+name = "qira-binary"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qira-core = { workspace = true }
+goblin = { workspace = true }
+capstone = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
